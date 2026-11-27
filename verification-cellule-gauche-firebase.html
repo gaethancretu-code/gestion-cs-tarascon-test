@@ -122,27 +122,58 @@ footer{
   margin-top:30px;
 }
 </style></head><body><header><a href="inventaire-vsav1-firebase.html">← Inventaire VSAV 1</a><h1>🚑 Cellule côté gauche</h1><div>CS TARASCON-SUR-ARIÈGE · VSAV 1</div></header><main>
-<div class="notice">Prototype Firebase — test uniquement, non opérationnel. Les anomalies ne sont pas encore synchronisées.</div>
+<div class="notice">Prototype Firebase — test uniquement, non opérationnel. Signalements synchronisés — résolution et regroupement à venir.</div>
 <form id="login" class="card"><label>Adresse e-mail <input type="email" id="email" required></label> <label>Mot de passe <input type="password" id="password" required></label> <button>Connexion</button></form>
 <div id="session" hidden><p id="account"></p><button id="logout" class="secondary">Déconnexion</button></div><p id="message" role="status" aria-live="polite">Connexion en cours…</p>
 <section id="work" hidden><div class="bar"><button id="start">Nouvelle vérification</button><select id="drafts" aria-label="Brouillons"></select><button id="resume">Reprendre</button></div><div id="check" hidden><strong id="progress"></strong><div id="items"></div><button id="finish">Terminer la vérification</button></div><h2>Historique personnel</h2><div id="history"></div></section></main>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js';
-import {getFirestore,doc,getDocFromServer,collection,query,where,getDocsFromServer,addDoc,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
+import {getFirestore,doc,getDocFromServer,collection,query,where,getDocsFromServer,addDoc,runTransaction,serverTimestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
 const firebaseConfig={apiKey:'AIzaSyBcw1qC28Cz11nXKtVn97gmb4kRDF5J_0s',authDomain:'gestion-cs-tarascon.firebaseapp.com',projectId:'gestion-cs-tarascon',storageBucket:'gestion-cs-tarascon.firebasestorage.app',messagingSenderId:'863040765531',appId:'1:863040765531:web:5e31343e2c6141a3b3897e'};
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app), $=id=>document.getElementById(id);
-let user=null,groups=[],rows=[],current=null,state={},busy=false;
+let user=null,groups=[],rows=[],current=null,state={},busy=false, anomalies=[], stopAnomalies=null, anomaliesReady=false;
 const msg=t=>$('message').textContent=t;
 function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-function lock(v){busy=v;document.querySelectorAll('#work button,#work input,#work select,#logout').forEach(n=>n.disabled=v);if(!v) progress();}
+function lock(v){busy=v;document.querySelectorAll('#work button,#work input,#work select,#work textarea,#logout').forEach(n=>n.disabled=v);if(!v) progress();}
 function progress(){const n=rows.filter(r=>Object.hasOwn(state,r.id)).length;$('progress').textContent=n+' / '+rows.length+' matériels vérifiés';$('finish').disabled=busy||n!==rows.length||!current;}
 async function refresh(){const snap=await getDocsFromServer(query(collection(db,'verifications'),where('auteurUid','==',user.uid)));const docs=snap.docs.filter(d=>d.data().vehiculeId==='vsav1'&&d.data().compartimentId==='cellule-gauche').sort((a,b)=>(b.data().dateCreation?.seconds||0)-(a.data().dateCreation?.seconds||0));$('drafts').replaceChildren();$('history').replaceChildren();for(const d of docs){const x=d.data(),date=x.dateCreation?.toDate().toLocaleString('fr-FR')||'Date inconnue';if(x.statut==='brouillon'){const o=el('option',date+' — '+Object.keys(x.reponses).length+'/14');o.value=d.id;$('drafts').append(o);}else{const details=el('details','');details.append(el('summary',x.dateValidation?.toDate().toLocaleString('fr-FR')||date));for(const r of rows){const a=x.reponses[r.id];details.append(el('p',r.name+' : '+(a?.quantity??(a?.checked?'Vérifié':'—'))));}$('history').append(details);}}}
 async function action(fn){if(busy)return;lock(true);try{await fn();}catch(e){msg('Erreur : '+e.message+' — aucune confirmation de sauvegarde. Réessaie ou reprends le brouillon.');}finally{lock(false);}}
 $('login').onsubmit=async e=>{e.preventDefault();try{await signInWithEmailAndPassword(auth,$('email').value,$('password').value);$('password').value='';}catch(e){msg('Connexion impossible : '+e.message);}};
 $('logout').onclick=()=>action(async()=>{await signOut(auth);});
-onAuthStateChanged(auth,async u=>{user=u;current=null;state={};$('work').hidden=true;$('check').hidden=true;$('login').hidden=!!u;$('session').hidden=!u;if(!u){msg('Connecte-toi.');return;}$('account').textContent=u.email;try{const profile=await getDocFromServer(doc(db,'users',u.uid));if(!profile.exists()||profile.data().active!==true||profile.data().role!=='admin')throw Error('Compte administrateur actif requis pour ce test');const c=await getDocFromServer(doc(db,'vehicules','vsav1','compartiments','cellule-gauche'));groups=c.data().groups.slice().sort((a,b)=>a.ordre-b.ordre);rows=groups.flatMap(g=>g.items.slice().sort((a,b)=>a.ordre-b.ordre).map(i=>({id:g.ordre+'-'+i.ordre,name:i.nom,expected:i.quantiteReference,group:g.name})));if(rows.length!==14||new Set(rows.map(r=>r.id)).size!==14)throw Error('Inventaire inattendu : 14 lignes distinctes requises');await refresh();$('work').hidden=false;msg('Connecté. Commence ou reprends une vérification.');}catch(e){msg(e.message);}});
-function render(){ $('check').hidden=false;$('items').replaceChildren();for(const g of groups){$('items').append(el('h2',g.name));const grid=el('div','');grid.className='grid';for(const r of rows.filter(r=>r.group===g.name)){const card=el('article','');card.className='card'+(Object.hasOwn(state,r.id)?' done':'');card.append(el('h3',r.name),el('p',r.expected===null?'Quantité de référence : à confirmer':'Quantité de référence : '+r.expected));const input=document.createElement('input');input.setAttribute('aria-label',r.name);if(r.expected===null){input.type='checkbox';input.checked=state[r.id]?.checked===true;}else{input.type='number';input.min='0';input.step='1';input.value=state[r.id]?.quantity??'';}const label=el('label',r.expected===null?'Vérifié ':'Présent : ');label.append(input);card.append(label);input.onchange=()=>{const v=r.expected===null?(input.checked?{checked:true}:null):(input.value!==''&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=0?{quantity:Number(input.value)}:null);action(async()=>{try{await save(r.id,v);msg('Réponse sauvegardée dans Firebase.');}finally{render();}});};card.append(el('p','Signalement des anomalies : prochaine étape.'));grid.append(card);}$('items').append(grid);}progress();}
+onAuthStateChanged(auth,async u=>{if(stopAnomalies)stopAnomalies();stopAnomalies=null;anomalies=[];anomaliesReady=false;user=u;current=null;state={};$('work').hidden=true;$('check').hidden=true;$('login').hidden=!!u;$('session').hidden=!u;if(!u){msg('Connecte-toi.');return;}$('account').textContent=u.email;try{const profile=await getDocFromServer(doc(db,'users',u.uid));if(!profile.exists()||profile.data().active!==true||profile.data().role!=='admin')throw Error('Compte administrateur actif requis pour ce test');const c=await getDocFromServer(doc(db,'vehicules','vsav1','compartiments','cellule-gauche'));groups=c.data().groups.slice().sort((a,b)=>a.ordre-b.ordre);rows=groups.flatMap(g=>g.items.slice().sort((a,b)=>a.ordre-b.ordre).map(i=>({id:g.ordre+'-'+i.ordre,name:i.nom,expected:i.quantiteReference,group:g.name})));if(rows.length!==14||new Set(rows.map(r=>r.id)).size!==14)throw Error('Inventaire inattendu : 14 lignes distinctes requises');await refresh();stopAnomalies=onSnapshot(query(collection(db,'anomalies'),where('vehiculeId','==','vsav1')), {includeMetadataChanges:true}, snap=>{anomalies=snap.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>d.data()).filter(a=>a.compartimentId==='cellule-gauche'&&a.statut!=='termine');anomaliesReady=!snap.metadata.fromCache;refreshAlerts();},e=>{anomaliesReady=false;refreshAlerts();msg('Lecture des anomalies impossible : '+e.message);});$('work').hidden=false;msg('Connecté. Commence ou reprends une vérification.');}catch(e){msg(e.message);}});
+function render(){ $('check').hidden=false;$('items').replaceChildren();for(const g of groups){$('items').append(el('h2',g.name));const grid=el('div','');grid.className='grid';for(const r of rows.filter(r=>r.group===g.name)){const card=el('article','');card.className='card'+(Object.hasOwn(state,r.id)?' done':'');card.append(el('h3',r.name),el('p',r.expected===null?'Quantité de référence : à confirmer':'Quantité de référence : '+r.expected));const input=document.createElement('input');input.setAttribute('aria-label',r.name);if(r.expected===null){input.type='checkbox';input.checked=state[r.id]?.checked===true;}else{input.type='number';input.min='0';input.step='1';input.value=state[r.id]?.quantity??'';}const label=el('label',r.expected===null?'Vérifié ':'Présent : ');label.append(input);card.append(label);input.onchange=()=>{const v=r.expected===null?(input.checked?{checked:true}:null):(input.value!==''&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=0?{quantity:Number(input.value)}:null);action(async()=>{try{await save(r.id,v);msg('Réponse sauvegardée dans Firebase.');}finally{render();}});};card.append(anomalyPanel(r));grid.append(card);}$('items').append(grid);}refreshAlerts();progress();}
+
+function refreshAlerts(){
+  for(const panel of document.querySelectorAll('[data-anomaly-item]')){
+    const r=rows.find(x=>x.id===panel.dataset.anomalyItem);
+    if(!r)continue;
+    panel.replaceChildren();
+    if(!anomaliesReady)panel.append(el('p','Liste des anomalies non confirmée par le serveur.'));
+    for(const a of anomalies.filter(x=>x.materiel===r.name)){
+      const alert=el('div','');alert.className='alert';
+      alert.append(el('strong',a.statut==='en_cours'?'En cours':'À traiter'),el('p',a.description),el('p',a.dateCreation?.toDate().toLocaleString('fr-FR')||'Date indisponible'));
+      panel.append(alert);
+    }
+  }
+}
+function anomalyPanel(r){
+  const wrap=el('div',''), list=el('div','');list.dataset.anomalyItem=r.id;wrap.append(list);
+  const toggle=el('button','⚠ Signaler une anomalie');toggle.className='secondary';toggle.style.marginTop='12px';
+  const details=el('div','');details.className='details';details.hidden=true;
+  const ta=document.createElement('textarea');ta.placeholder='Décris le problème constaté…';ta.maxLength=2000;ta.setAttribute('aria-label','Anomalie : '+r.name);
+  const submit=el('button','Enregistrer le signalement');
+  toggle.onclick=()=>{details.hidden=!details.hidden;};
+  submit.onclick=()=>action(async()=>{
+    const description=ta.value.trim();if(!description){msg('Décris le problème avant de continuer.');return;}
+    if(!anomaliesReady)throw Error('Liste des anomalies non confirmée. Vérifie la connexion.');
+    if(anomalies.some(a=>a.materiel===r.name)&&!confirm('Une anomalie existe déjà pour ce matériel. Confirmer un nouveau signalement distinct ?'))return;
+    await addDoc(collection(db,'anomalies'),{vehiculeId:'vsav1',compartimentId:'cellule-gauche',materiel:r.name,description,auteurUid:user.uid,statut:'a_traiter',dateCreation:serverTimestamp()});
+    ta.value='';details.hidden=true;msg('Anomalie enregistrée dans Firebase.');
+  });
+  details.append(ta,submit);wrap.append(toggle,details);return wrap;
+}
+
 async function save(id,value){const ref=doc(db,'verifications',current);const next=await runTransaction(db,async tx=>{const s=await tx.get(ref);const d=s.data();if(d.statut!=='brouillon')throw Error('Vérification déjà terminée');const n={...d.reponses};if(value===null)delete n[id];else n[id]=value;tx.update(ref,{reponses:n,dateModification:serverTimestamp()});return n;});state=next;}
 $('start').onclick=()=>action(async()=>{if(current&&!confirm('Ouvrir un nouveau brouillon ? Le précédent reste enregistré.'))return;const ref=await addDoc(collection(db,'verifications'),{vehiculeId:'vsav1',compartimentId:'cellule-gauche',auteurUid:user.uid,statut:'brouillon',reponses:{},dateCreation:serverTimestamp(),dateModification:serverTimestamp(),dateValidation:null});current=ref.id;state={};render();await refresh();msg('Brouillon créé.');});
 $('resume').onclick=()=>action(async()=>{const id=$('drafts').value;if(!id){msg('Aucun brouillon.');return;}const s=await getDocFromServer(doc(db,'verifications',id));if(s.data().statut!=='brouillon')throw Error('Ce brouillon est terminé');current=id;state=s.data().reponses;render();msg('Brouillon repris.');});
