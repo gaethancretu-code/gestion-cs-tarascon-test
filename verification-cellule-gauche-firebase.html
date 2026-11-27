@@ -1,0 +1,150 @@
+
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VSAV 1 — Cellule côté gauche</title>
+<style>
+:root{
+  font-family:system-ui,-apple-system,Segoe UI,sans-serif;
+  color:#222;
+  background:#f6f7fa;
+}
+*{box-sizing:border-box}
+body{margin:0}
+header{
+  background:linear-gradient(120deg,#a50913,#ed2227);
+  color:white;
+  padding:22px max(18px,calc((100vw - 900px)/2));
+}
+a{color:inherit}
+header a{font-size:14px}
+h1{margin:14px 0 4px;font-size:30px}
+main{max-width:900px;margin:auto;padding:20px 15px 70px}
+.notice{
+  background:#fff4df;
+  border:1px solid #f0cb8d;
+  padding:14px;
+  border-radius:12px;
+  margin-bottom:18px;
+}
+.bar{
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  align-items:center;
+  flex-wrap:wrap;
+  margin:16px 0;
+}
+.card{
+  background:white;
+  border:1px solid #dddfe5;
+  border-radius:14px;
+  padding:16px;
+  margin:12px 0;
+  box-shadow:0 2px 7px #00000008;
+}
+.card h3{margin:0 0 8px;font-size:18px}
+.muted{color:#666;font-size:14px}
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:12px;
+}
+.control{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  margin-top:14px;
+}
+input[type=number]{
+  width:78px;
+  padding:9px;
+  border:1px solid #bbb;
+  border-radius:8px;
+  font-size:16px;
+}
+input[type=checkbox]{
+  width:20px;
+  height:20px;
+  accent-color:#bb141d;
+}
+button{
+  background:#b30e1a;
+  color:white;
+  border:0;
+  border-radius:9px;
+  padding:10px 13px;
+  font-size:14px;
+  cursor:pointer;
+}
+button.secondary{
+  background:#fff;
+  color:#a30b16;
+  border:1px solid #bb141d;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible{
+  outline:3px solid #efa8aa;
+}
+.alert{
+  background:#fff0ec;
+  border-left:4px solid #ba2020;
+  border-radius:8px;
+  padding:12px;
+  margin-top:12px;
+}
+.alert strong{color:#8c1010}
+.details{
+  margin-top:10px;
+  padding:12px;
+  background:#f7f7f9;
+  border-radius:9px;
+}
+.details[hidden]{display:none}
+textarea{
+  width:100%;
+  min-height:75px;
+  padding:10px;
+  border:1px solid #bbb;
+  border-radius:8px;
+  font:inherit;
+  margin:8px 0;
+}
+.done{border-color:#73b58a}
+footer{
+  text-align:center;
+  color:#777;
+  font-size:13px;
+  margin-top:30px;
+}
+</style></head><body><header><a href="inventaire-vsav1-firebase.html">← Inventaire VSAV 1</a><h1>🚑 Cellule côté gauche</h1><div>CS TARASCON-SUR-ARIÈGE · VSAV 1</div></header><main>
+<div class="notice">Prototype Firebase — test uniquement, non opérationnel. Les anomalies ne sont pas encore synchronisées.</div>
+<form id="login" class="card"><label>Adresse e-mail <input type="email" id="email" required></label> <label>Mot de passe <input type="password" id="password" required></label> <button>Connexion</button></form>
+<div id="session" hidden><p id="account"></p><button id="logout" class="secondary">Déconnexion</button></div><p id="message" role="status" aria-live="polite">Connexion en cours…</p>
+<section id="work" hidden><div class="bar"><button id="start">Nouvelle vérification</button><select id="drafts" aria-label="Brouillons"></select><button id="resume">Reprendre</button></div><div id="check" hidden><strong id="progress"></strong><div id="items"></div><button id="finish">Terminer la vérification</button></div><h2>Historique personnel</h2><div id="history"></div></section></main>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js';
+import {getFirestore,doc,getDocFromServer,collection,query,where,getDocsFromServer,addDoc,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js';
+const firebaseConfig={apiKey:'AIzaSyBcw1qC28Cz11nXKtVn97gmb4kRDF5J_0s',authDomain:'gestion-cs-tarascon.firebaseapp.com',projectId:'gestion-cs-tarascon',storageBucket:'gestion-cs-tarascon.firebasestorage.app',messagingSenderId:'863040765531',appId:'1:863040765531:web:5e31343e2c6141a3b3897e'};
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app), $=id=>document.getElementById(id);
+let user=null,groups=[],rows=[],current=null,state={},busy=false;
+const msg=t=>$('message').textContent=t;
+function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
+function lock(v){busy=v;document.querySelectorAll('#work button,#work input,#work select,#logout').forEach(n=>n.disabled=v);if(!v) progress();}
+function progress(){const n=rows.filter(r=>Object.hasOwn(state,r.id)).length;$('progress').textContent=n+' / '+rows.length+' matériels vérifiés';$('finish').disabled=busy||n!==rows.length||!current;}
+async function refresh(){const snap=await getDocsFromServer(query(collection(db,'verifications'),where('auteurUid','==',user.uid)));const docs=snap.docs.filter(d=>d.data().vehiculeId==='vsav1'&&d.data().compartimentId==='cellule-gauche').sort((a,b)=>(b.data().dateCreation?.seconds||0)-(a.data().dateCreation?.seconds||0));$('drafts').replaceChildren();$('history').replaceChildren();for(const d of docs){const x=d.data(),date=x.dateCreation?.toDate().toLocaleString('fr-FR')||'Date inconnue';if(x.statut==='brouillon'){const o=el('option',date+' — '+Object.keys(x.reponses).length+'/14');o.value=d.id;$('drafts').append(o);}else{const details=el('details','');details.append(el('summary',x.dateValidation?.toDate().toLocaleString('fr-FR')||date));for(const r of rows){const a=x.reponses[r.id];details.append(el('p',r.name+' : '+(a?.quantity??(a?.checked?'Vérifié':'—'))));}$('history').append(details);}}}
+async function action(fn){if(busy)return;lock(true);try{await fn();}catch(e){msg('Erreur : '+e.message+' — aucune confirmation de sauvegarde. Réessaie ou reprends le brouillon.');}finally{lock(false);}}
+$('login').onsubmit=async e=>{e.preventDefault();try{await signInWithEmailAndPassword(auth,$('email').value,$('password').value);$('password').value='';}catch(e){msg('Connexion impossible : '+e.message);}};
+$('logout').onclick=()=>action(async()=>{await signOut(auth);});
+onAuthStateChanged(auth,async u=>{user=u;current=null;state={};$('work').hidden=true;$('check').hidden=true;$('login').hidden=!!u;$('session').hidden=!u;if(!u){msg('Connecte-toi.');return;}$('account').textContent=u.email;try{const profile=await getDocFromServer(doc(db,'users',u.uid));if(!profile.exists()||profile.data().active!==true||profile.data().role!=='admin')throw Error('Compte administrateur actif requis pour ce test');const c=await getDocFromServer(doc(db,'vehicules','vsav1','compartiments','cellule-gauche'));groups=c.data().groups.slice().sort((a,b)=>a.ordre-b.ordre);rows=groups.flatMap(g=>g.items.slice().sort((a,b)=>a.ordre-b.ordre).map(i=>({id:g.ordre+'-'+i.ordre,name:i.nom,expected:i.quantiteReference,group:g.name})));if(rows.length!==14||new Set(rows.map(r=>r.id)).size!==14)throw Error('Inventaire inattendu : 14 lignes distinctes requises');await refresh();$('work').hidden=false;msg('Connecté. Commence ou reprends une vérification.');}catch(e){msg(e.message);}});
+function render(){ $('check').hidden=false;$('items').replaceChildren();for(const g of groups){$('items').append(el('h2',g.name));const grid=el('div','');grid.className='grid';for(const r of rows.filter(r=>r.group===g.name)){const card=el('article','');card.className='card'+(Object.hasOwn(state,r.id)?' done':'');card.append(el('h3',r.name),el('p',r.expected===null?'Quantité de référence : à confirmer':'Quantité de référence : '+r.expected));const input=document.createElement('input');input.setAttribute('aria-label',r.name);if(r.expected===null){input.type='checkbox';input.checked=state[r.id]?.checked===true;}else{input.type='number';input.min='0';input.step='1';input.value=state[r.id]?.quantity??'';}const label=el('label',r.expected===null?'Vérifié ':'Présent : ');label.append(input);card.append(label);input.onchange=()=>{const v=r.expected===null?(input.checked?{checked:true}:null):(input.value!==''&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=0?{quantity:Number(input.value)}:null);action(async()=>{try{await save(r.id,v);msg('Réponse sauvegardée dans Firebase.');}finally{render();}});};card.append(el('p','Signalement des anomalies : prochaine étape.'));grid.append(card);}$('items').append(grid);}progress();}
+async function save(id,value){const ref=doc(db,'verifications',current);const next=await runTransaction(db,async tx=>{const s=await tx.get(ref);const d=s.data();if(d.statut!=='brouillon')throw Error('Vérification déjà terminée');const n={...d.reponses};if(value===null)delete n[id];else n[id]=value;tx.update(ref,{reponses:n,dateModification:serverTimestamp()});return n;});state=next;}
+$('start').onclick=()=>action(async()=>{if(current&&!confirm('Ouvrir un nouveau brouillon ? Le précédent reste enregistré.'))return;const ref=await addDoc(collection(db,'verifications'),{vehiculeId:'vsav1',compartimentId:'cellule-gauche',auteurUid:user.uid,statut:'brouillon',reponses:{},dateCreation:serverTimestamp(),dateModification:serverTimestamp(),dateValidation:null});current=ref.id;state={};render();await refresh();msg('Brouillon créé.');});
+$('resume').onclick=()=>action(async()=>{const id=$('drafts').value;if(!id){msg('Aucun brouillon.');return;}const s=await getDocFromServer(doc(db,'verifications',id));if(s.data().statut!=='brouillon')throw Error('Ce brouillon est terminé');current=id;state=s.data().reponses;render();msg('Brouillon repris.');});
+$('finish').onclick=()=>action(async()=>{if(!confirm('Valider définitivement cette vérification ?'))return;await runTransaction(db,async tx=>{const ref=doc(db,'verifications',current),s=await tx.get(ref),d=s.data();if(d.statut!=='brouillon'||!rows.every(r=>r.expected===null?d.reponses[r.id]?.checked===true:Number.isSafeInteger(d.reponses[r.id]?.quantity)&&d.reponses[r.id].quantity>=0))throw Error('Vérification incomplète ou déjà terminée');tx.update(ref,{statut:'terminee',dateModification:serverTimestamp(),dateValidation:serverTimestamp()});});current=null;state={};$('check').hidden=true;msg('Vérification définitivement enregistrée.');await refresh();});
+</script></body></html>
